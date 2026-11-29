@@ -5,6 +5,8 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+permissions:
+  contents: write  # attach the file to the release
 jobs:
   build:
     runs-on: ubuntu-22.04
