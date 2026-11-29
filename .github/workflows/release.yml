@@ -1,0 +1,35 @@
+# Builds the portable helper on an older glibc (Ubuntu 22.04, glibc 2.35) so that it runs on most distributions,
+# and attaches it to the release when a tag v* is pushed.
+name: build
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y python3-venv ninja-build
+      - run: pip install 'cmake>=3.29'
+      - uses: actions/cache@v4
+        with:
+          path: third_party/swipe-library/third_party/executorch/cmake-out-host
+          key: executorch-${{ hashFiles('.gitmodules') }}-${{ github.sha }}
+          restore-keys: executorch-${{ hashFiles('.gitmodules') }}-
+      - run: make
+      - run: |
+          build/touch-keyboard-plus-swipe --version
+          python3 scripts/selftest.py build/touch-keyboard-plus-swipe
+          cp build/touch-keyboard-plus-swipe touch-keyboard-plus-swipe-x86_64
+          sha256sum touch-keyboard-plus-swipe-x86_64 > touch-keyboard-plus-swipe-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: touch-keyboard-plus-swipe-x86_64
+          path: touch-keyboard-plus-swipe-x86_64*
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: touch-keyboard-plus-swipe-x86_64*

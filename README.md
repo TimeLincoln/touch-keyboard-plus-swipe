@@ -1,0 +1,75 @@
+# Touch Keyboard Plus: swipe typing helper
+
+Swipe typing for the [Touch Keyboard Plus](https://github.com/TimeLincoln/gnome-shell-extension-touch-keyboard-plus)
+GNOME Shell extension. **Powered by FUTO Swipe.**
+
+The extension works without this helper. When the helper is installed, the extension adds a **Swipe typing**
+setting: slide your finger across the letters of a word and lift it to type the word, with alternatives in the
+strip above the keyboard.
+
+It is a separate program because extensions.gnome.org does not accept extensions with compiled code, and because
+the swipe decoder (FUTO's [swipe library](https://gitlab.futo.org/keyboard/swipe-library)) is C++.
+
+## Install
+
+Download `touch-keyboard-plus-swipe-x86_64` from the [releases](../../releases) and put it where the extension
+looks for it:
+
+```bash
+install -Dm755 touch-keyboard-plus-swipe-x86_64 ~/.local/share/touch-keyboard-plus/touch-keyboard-plus-swipe
+```
+
+That is all: one file, no dependencies beyond the C library. The extension finds it the next time the keyboard
+opens. To remove it, delete the file (and `~/.cache/touch-keyboard-plus-swipe`, where it unpacks its models).
+
+The extension also looks for `touch-keyboard-plus-swipe` in `/usr/local/bin` and `/usr/bin`, for distribution
+packages.
+
+## Build
+
+Needs CMake 3.29+, a C++17 compiler, Python 3 with venv, and about 2 GB of disk space. The first build compiles
+ExecuTorch (PyTorch's on-device runtime) and takes about 10 minutes.
+
+```bash
+git clone --recursive https://github.com/TimeLincoln/touch-keyboard-plus-swipe
+cd touch-keyboard-plus-swipe
+make            # downloads the models, builds build/touch-keyboard-plus-swipe
+make install    # copies it to ~/.local/share/touch-keyboard-plus/
+python3 scripts/selftest.py build/touch-keyboard-plus-swipe
+```
+
+## What is inside
+
+- FUTO's swipe decoder library, with ExecuTorch, linked in statically.
+- The FUTO Swipe models: the layout-independent encoder (`honorable_sturgeon`), the English QWERTY decoder
+  (`magic_macaw`) and the English context language model (`chosen_planarian`), from
+  [futo-org/futo-swipe](https://huggingface.co/futo-org/futo-swipe).
+- The English word list from the Android Open Source Project's keyboard (`en_US_wordlist.combined`).
+
+On first start these files are unpacked into `~/.cache/touch-keyboard-plus-swipe/<build id>/`.
+
+## Protocol
+
+The extension starts the program and exchanges one line per request over stdin/stdout, fields separated by tabs.
+The program answers `READY<TAB>1<TAB><version>` once loaded (`1` is the protocol version).
+
+| Request | Answer |
+|---|---|
+| `LAYOUT<TAB><letter> <cx> <cy><TAB>...` | `OK`, or `ERROR<TAB><message>` |
+| `SWIPE<TAB><previous words><TAB><x>,<y>,<t> <x>,<y>,<t> ...` | `WORDS<TAB><word><TAB>...` (best first) |
+| `PING` | `PONG` |
+| `QUIT` | exits |
+
+Coordinates are normalised to the letter area of the keyboard (0 to 1, from the top-left of the first letter row
+to the bottom-right of the last); `t` is milliseconds since the swipe started. Keys may be sent in any order.
+Previous words (space separated, may be empty) let the language model rank the candidates.
+
+## Licenses
+
+- This program and FUTO's swipe library: GNU GPL 3.0 or later (`LICENSE`).
+- FUTO Swipe model weights: FUTO Model Weights License 1.0
+  ([text](https://huggingface.co/futo-org/futo-swipe/blob/main/LICENSE.md)). It requires products using the
+  models to show users that they are powered by "FUTO Swipe"; the extension shows this above the keyboard.
+  This project is not affiliated with or endorsed by FUTO.
+- AOSP English word list: Apache License 2.0.
+- ExecuTorch: BSD 3-Clause.
