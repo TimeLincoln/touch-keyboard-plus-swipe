@@ -38,6 +38,9 @@ namespace sd = swipe_decoder;
 static constexpr int PROTOCOL_VERSION = 1;
 static constexpr size_t MAX_POINTS = 2000;
 static constexpr size_t MAX_LINE = 256 * 1024;
+// For a correctly spelled word, from these frequencies (0-255): its other forms, and words one letter away
+static constexpr int COMMON_FORM = 70;
+static constexpr int COMMON_NEIGHBOR = 90;
 
 static std::vector<std::string> split(const std::string &s, char sep) {
     std::vector<std::string> out;
@@ -128,6 +131,9 @@ public:
             const int freq = std::atoi(line.c_str() + fpos + 3);
             if (word.find('\'') == std::string::npos) {
                 plain_[lower(word)] = std::max(plain_[lower(word)], freq);
+                if (word == lower(word) && line.find("possibly_offensive=true") == std::string::npos &&
+                    line.find("not_a_word=true") == std::string::npos)
+                    common_[word] = freq;
                 continue;
             }
             std::string key;
@@ -191,6 +197,12 @@ public:
         return out;
     }
 
+    /** How common a lowercase, inoffensive word is (0-255), -1 if it is not in the word list as one. */
+    int plainFrequency(const std::string &word) const {
+        auto it = common_.find(word);
+        return it == common_.end() ? -1 : it->second;
+    }
+
     static std::string lower(std::string s) {
         for (char &c : s)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -199,7 +211,72 @@ public:
 private:
     std::unordered_map<std::string, std::pair<std::string, int>> contractions_;
     std::unordered_map<std::string, int> plain_;
+    std::unordered_map<std::string, int> common_;
 };
+
+/**
+ * Other forms of a word, spelled or not (jump: jumps, jumped, jumping; stopped: stop, stopping; tries: try, tried):
+ * the caller keeps those in the word list.
+ */
+static std::vector<std::string> inflections(const std::string &typed) {
+    const std::string w = Contractions::lower(typed);
+    std::vector<std::string> out;
+    auto add = [&](const std::string &s) {
+        if (s.size() > 1 && s != w && std::find(out.begin(), out.end(), s) == out.end())
+            out.push_back(s);
+    };
+    auto ends = [](const std::string &s, const std::string &suffix) {
+        return s.size() > suffix.size() + 1 && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    std::vector<std::string> bases{w};
+    for (const std::string suffix : {"iest", "ies", "ied", "ier", "ing", "est", "ed", "er", "es", "ly", "s", "d"}) {
+        if (!ends(w, suffix))
+            continue;
+        const std::string stem = w.substr(0, w.size() - suffix.size());
+        if (suffix[0] == 'i' && suffix != "ing") {
+            bases.push_back(stem + "y");
+            continue;
+        }
+        bases.push_back(stem);
+        bases.push_back(stem + "e");
+        if (stem.size() > 2 && stem.back() == stem[stem.size() - 2])
+            bases.push_back(stem.substr(0, stem.size() - 1));  // stopped: stop
+    }
+    static const char *suffixes[] = {"s", "es", "ed", "d", "ing", "er", "est", "ly"};
+    for (const std::string &base : bases) {
+        add(base);
+        for (const char *suffix : suffixes)
+            add(base + suffix);
+        if (base.size() > 3 && base.back() == 'e')  // make: making (not the: thing)
+            for (const char *suffix : {"ing", "ed", "er", "est"})
+                add(base.substr(0, base.size() - 1) + suffix);
+        if (base.size() > 2 && base.back() == 'y')
+            for (const char *suffix : {"ies", "ied", "ier", "iest", "ily"})
+                add(base.substr(0, base.size() - 1) + suffix);
+        if (base.size() > 2 && std::strchr("aeiouwxy", base.back()) == nullptr)
+            for (const char *suffix : {"ed", "ing", "er", "est"})
+                add(base + base.back() + suffix);  // stop: stopped
+    }
+    return out;
+}
+
+/** Words one letter away (jump: pump, dump, jumpy), lowercase letters only. */
+static std::vector<std::string> neighbors(const std::string &typed) {
+    const std::string w = Contractions::lower(typed);
+    std::vector<std::string> out;
+    for (size_t i = 0; i <= w.size(); ++i) {
+        if (i < w.size())
+            out.push_back(w.substr(0, i) + w.substr(i + 1));  // deleted
+        if (i + 1 < w.size())
+            out.push_back(w.substr(0, i) + w[i + 1] + w[i] + w.substr(i + 2));  // swapped
+        for (char c = 'a'; c <= 'z'; ++c) {
+            if (i < w.size() && c != w[i])
+                out.push_back(w.substr(0, i) + c + w.substr(i + 1));  // replaced
+            out.push_back(w.substr(0, i) + c + w.substr(i));  // inserted
+        }
+    }
+    return out;
+}
 
 /**
  * IBus Typing Booster's history (~/.local/share/ibus-typing-booster/user.db), read-only: what the user typed
@@ -283,6 +360,23 @@ static std::vector<std::string> rank(const std::string &word, const std::vector<
     const bool isWord = contractions.frequency(word) >= 0;
     if (!contraction.empty() && std::find(all.begin(), all.end(), contraction) == all.end())
         all.insert(all.begin(), contraction);
+    // A correctly spelled word: its other forms, and common words one letter away
+    const std::vector<std::string> forms = isWord ? inflections(word) : std::vector<std::string>();
+    auto isForm = [&forms](const std::string &w) {
+        return std::find(forms.begin(), forms.end(), Contractions::lower(w)) != forms.end();
+    };
+    std::vector<std::string> near;
+    if (isWord) {
+        for (const std::string &w : forms)
+            if (contractions.plainFrequency(w) >= COMMON_FORM)
+                near.push_back(w);
+        for (const std::string &w : neighbors(word))
+            if (contractions.plainFrequency(w) >= COMMON_NEIGHBOR && w.size() > 1)
+                near.push_back(w);
+    }
+    for (const std::string &w : near)
+        if (std::find(all.begin(), all.end(), w) == all.end())
+            all.push_back(w);
 
     struct Scored { std::string word; double score; size_t order; };
     std::vector<Scored> scored;
@@ -301,6 +395,9 @@ static std::vector<std::string> rank(const std::string &word, const std::vector<
         score += std::max(0, contractions.frequency(w));
         if (i < candidates.size())
             score += 40.0 * std::max<int>(0, 6 - static_cast<int>(i));  // the spell checker's closest matches
+        if (isForm(w))
+            score += 150;  // another form of the word: more likely meant than a word one letter away
+
         scored.push_back({w, score, i});
     }
     std::stable_sort(scored.begin(), scored.end(), [](const Scored &a, const Scored &b) {

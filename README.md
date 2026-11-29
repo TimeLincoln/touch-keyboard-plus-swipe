@@ -88,6 +88,9 @@ user's own past corrections of that word first, then words they use often, then 
 added. The first two come from IBus Typing Booster's history, `~/.local/share/ibus-typing-booster/user.db`, which is
 opened read-only and never changed.
 
+For a correctly spelled word (in the word list), `RANK` also offers its other forms (jump: jumping, jumped, jumps)
+and common words one letter away (pump), ranked the same way; the extension then sends no candidates of its own.
+
 ## Licenses
 
 - This program and FUTO's swipe library: GNU GPL 3.0 or later (`LICENSE`).
