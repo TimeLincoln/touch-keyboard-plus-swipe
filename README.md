@@ -77,7 +77,7 @@ The program answers `READY<TAB>1<TAB><version>` once loaded (`1` is the protocol
 | `PING` | `PONG` |
 | `QUIT` | exits |
 
-Coordinates are normalised to the letter area of the keyboard (0 to 1, from the top-left of the first letter row
+Coordinates are normalized to the letter area of the keyboard (0 to 1, from the top-left of the first letter row
 to the bottom-right of the last); `t` is milliseconds since the swipe started. Keys may be sent in any order.
 Previous words (space separated, may be empty) let the language model rank the candidates.
 

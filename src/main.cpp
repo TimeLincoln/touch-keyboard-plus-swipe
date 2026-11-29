@@ -100,7 +100,7 @@ static std::string unpack_models() {
     return dir;
 }
 
-// "LAYOUT\t<letter> <cx> <cy>\t..." with centres normalised to the letter area (0..1)
+// "LAYOUT\t<letter> <cx> <cy>\t..." with centers normalized to the letter area (0..1)
 static std::optional<sd::KeyboardLayout> parse_layout(const std::vector<std::string> &fields, std::string &error) {
     struct Key { std::string letter; int cp; float cx, cy; };
     std::vector<Key> keys;
