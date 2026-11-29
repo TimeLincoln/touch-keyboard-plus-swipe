@@ -74,12 +74,19 @@ The program answers `READY<TAB>1<TAB><version>` once loaded (`1` is the protocol
 |---|---|
 | `LAYOUT<TAB><letter> <cx> <cy><TAB>...` | `OK`, or `ERROR<TAB><message>` |
 | `SWIPE<TAB><previous words><TAB><x>,<y>,<t> <x>,<y>,<t> ...` | `WORDS<TAB><word><TAB>...` (best first) |
+| `RANK<TAB><word><TAB><candidate><TAB>...` | `WORDS<TAB><word><TAB>...` (best first) |
 | `PING` | `PONG` |
 | `QUIT` | exits |
 
 Coordinates are normalized to the letter area of the keyboard (0 to 1, from the top-left of the first letter row
 to the bottom-right of the last); `t` is milliseconds since the swipe started. Keys may be sent in any order.
-Previous words (space separated, may be empty) let the language model rank the candidates.
+Previous words (space separated, may be empty) let the language model rank the candidates. Words the decoder returns
+without an apostrophe get the word list's spelling (dont: don't).
+
+`RANK` orders spelling suggestions for a word the user went back to (the extension gets them from Enchant): the
+user's own past corrections of that word first, then words they use often, then common words, with the contraction
+added. The first two come from IBus Typing Booster's history, `~/.local/share/ibus-typing-booster/user.db`, which is
+opened read-only and never changed.
 
 ## Licenses
 
@@ -90,3 +97,4 @@ Previous words (space separated, may be empty) let the language model rank the c
   This project is not affiliated with or endorsed by FUTO.
 - AOSP English word list: Apache License 2.0.
 - ExecuTorch: BSD 3-Clause.
+- SQLite (built in, to read Typing Booster's history): public domain.

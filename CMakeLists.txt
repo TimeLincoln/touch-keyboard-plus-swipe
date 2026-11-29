@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.29)
-project(touch_keyboard_plus_swipe VERSION 0.2.0 LANGUAGES C CXX ASM)
+project(touch_keyboard_plus_swipe VERSION 0.3.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,9 +63,20 @@ file(WRITE "${GEN}/embedded.h" "#pragma once\n#include <cstddef>\nextern \"C\" {
     "static constexpr const char *EMBEDDED_ID = \"${EMBEDDED_ID}\";\n"
     "static constexpr const char *HELPER_VERSION = \"${PROJECT_VERSION}\";\n")
 
+# SQLite (public domain), built in: reads IBus Typing Booster's history to rank word suggestions (read-only)
+include(FetchContent)
+FetchContent_Declare(sqlite
+    URL https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+    URL_HASH SHA3_256=92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(sqlite)
+add_library(sqlite3_static STATIC "${sqlite_SOURCE_DIR}/sqlite3.c")
+target_include_directories(sqlite3_static PUBLIC "${sqlite_SOURCE_DIR}")
+target_compile_definitions(sqlite3_static PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION SQLITE_DEFAULT_MEMSTATUS=0)
+
 add_executable(touch-keyboard-plus-swipe src/main.cpp "${GEN}/embedded.S")
 target_include_directories(touch-keyboard-plus-swipe PRIVATE "${GEN}")
-target_link_libraries(touch-keyboard-plus-swipe PRIVATE swipe_decoder)
+target_link_libraries(touch-keyboard-plus-swipe PRIVATE swipe_decoder sqlite3_static)
 target_link_executorch(touch-keyboard-plus-swipe)
 # Only the C library is needed at run time
 target_link_options(touch-keyboard-plus-swipe PRIVATE -static-libstdc++ -static-libgcc -Wl,--gc-sections -s)

@@ -39,4 +39,6 @@ for w in words:
     print(f'  {w:10s} {" ".join(got):55s} {ms:5.1f} ms')
 print(f'top-1: {ok}/{len(words)}')
 print('context "i said" hello:', ask(f'SWIPE\ti said\t{swipe("hello")}'))
+print('rank teh:', ask('RANK\tteh\tthe\tth\teh\tteth\ttech'))
+print('rank dont:', ask('RANK\tdont\tfont\tdint\tdon\tdot'))
 print(ask('PING')); ask('QUIT'); print('exit', p.wait(5))

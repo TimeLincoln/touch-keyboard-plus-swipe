@@ -2,7 +2,7 @@
 # Builds the swipe typing helper for the Touch Keyboard Plus GNOME Shell extension from source.
 # The first build compiles ExecuTorch: about 10 minutes and 3 GB in the build directory.
 pkgname=touch-keyboard-plus-swipe
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Swipe typing helper for the Touch Keyboard Plus GNOME Shell extension (powered by FUTO Swipe)'
 arch=('x86_64')

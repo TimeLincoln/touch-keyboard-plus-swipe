@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+#include <sqlite3.h>
+
 #include "embedded.h"
 
 namespace sd = swipe_decoder;
@@ -141,6 +143,26 @@ public:
         return true;
     }
 
+    /** The contraction for a word typed without its apostrophe (dont: don't), or "". */
+    std::string contraction(const std::string &word) const {
+        auto it = contractions_.find(lower(word));
+        return it == contractions_.end() ? std::string() : it->second.first;
+    }
+
+    /** How common a word is (0-255, from the word list), -1 if it is not in it. */
+    int frequency(const std::string &word) const {
+        auto it = plain_.find(lower(word));
+        if (it != plain_.end())
+            return it->second;
+        auto c = contractions_.find(lower(word));
+        if (c != contractions_.end() && lower(c->second.first) == lower(word))
+            return c->second.second;
+        for (const auto &[key, value] : contractions_)
+            if (lower(value.first) == lower(word))
+                return value.second;
+        return -1;
+    }
+
     std::vector<std::string> apply(const std::vector<std::string> &words, size_t limit) const {
         std::vector<std::string> out;
         auto add = [&out](const std::string &w) {
@@ -169,15 +191,129 @@ public:
         return out;
     }
 
-private:
     static std::string lower(std::string s) {
         for (char &c : s)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
     }
+private:
     std::unordered_map<std::string, std::pair<std::string, int>> contractions_;
     std::unordered_map<std::string, int> plain_;
 };
+
+/**
+ * IBus Typing Booster's history (~/.local/share/ibus-typing-booster/user.db), read-only: what the user typed
+ * (input_phrase) and what ended up in the text (phrase), with counts. Gives the user's own corrections and how often
+ * they use a word.
+ */
+class BoosterHistory {
+public:
+    ~BoosterHistory() {
+        if (db_)
+            sqlite3_close(db_);
+    }
+
+    /** word -> count: what the user turned `typed` into before (single words). */
+    std::unordered_map<std::string, int> corrections(const std::string &typed) {
+        std::unordered_map<std::string, int> out;
+        if (!open())
+            return out;
+        sqlite3_stmt *st = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT phrase, SUM(user_freq) FROM phrases WHERE lower(input_phrase) = lower(?) "
+                                    "AND instr(phrase, ' ') = 0 AND lower(phrase) != lower(input_phrase) GROUP BY phrase",
+                -1, &st, nullptr) != SQLITE_OK)
+            return out;
+        sqlite3_bind_text(st, 1, typed.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(st) == SQLITE_ROW)
+            out[reinterpret_cast<const char *>(sqlite3_column_text(st, 0))] = sqlite3_column_int(st, 1);
+        sqlite3_finalize(st);
+        return out;
+    }
+
+    /** How often the user has typed `word` (any case). */
+    int uses(const std::string &word) {
+        if (!open())
+            return 0;
+        sqlite3_stmt *st = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT COALESCE(SUM(user_freq), 0) FROM phrases WHERE lower(phrase) = lower(?)",
+                -1, &st, nullptr) != SQLITE_OK)
+            return 0;
+        sqlite3_bind_text(st, 1, word.c_str(), -1, SQLITE_TRANSIENT);
+        const int n = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
+        sqlite3_finalize(st);
+        return n;
+    }
+
+private:
+    bool open() {
+        if (db_)
+            return true;
+        const char *home = std::getenv("HOME");
+        if (!home)
+            return false;
+        const std::string path = std::string(home) + "/.local/share/ibus-typing-booster/user.db";
+        struct stat st{};
+        if (stat(path.c_str(), &st) != 0)
+            return false;
+        if (sqlite3_open_v2(path.c_str(), &db_, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+            sqlite3_close(db_);
+            db_ = nullptr;
+            return false;
+        }
+        sqlite3_busy_timeout(db_, 200);
+        return true;
+    }
+
+    sqlite3 *db_ = nullptr;
+};
+
+/**
+ * Orders spelling suggestions for `word` (from the extension's spell checker): the user's own past corrections of it
+ * first, then words they use often, then common words; the spell checker's order breaks ties. Adds the contraction
+ * (dont: don't) and past corrections the spell checker did not offer.
+ */
+static std::vector<std::string> rank(const std::string &word, const std::vector<std::string> &candidates,
+                                     const Contractions &contractions, BoosterHistory &history, size_t limit) {
+    std::vector<std::string> all = candidates;
+    const auto corrections = history.corrections(word);
+    for (const auto &[w, n] : corrections)
+        if (std::find(all.begin(), all.end(), w) == all.end())
+            all.push_back(w);
+    const std::string contraction = contractions.contraction(word);
+    const bool isWord = contractions.frequency(word) >= 0;
+    if (!contraction.empty() && std::find(all.begin(), all.end(), contraction) == all.end())
+        all.insert(all.begin(), contraction);
+
+    struct Scored { std::string word; double score; size_t order; };
+    std::vector<Scored> scored;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const std::string &w = all[i];
+        if (Contractions::lower(w) == Contractions::lower(word) && w.find(' ') == std::string::npos &&
+            w.find('\'') == std::string::npos)
+            continue;  // the word itself
+        double score = 0;
+        auto c = corrections.find(w);
+        if (c != corrections.end())
+            score += 1e6 * c->second;
+        if (w == contraction && !isWord)
+            score += 5e5;  // typed without the apostrophe: it is what was meant
+        score += 1e3 * history.uses(w);
+        score += std::max(0, contractions.frequency(w));
+        if (i < candidates.size())
+            score += 40.0 * std::max<int>(0, 6 - static_cast<int>(i));  // the spell checker's closest matches
+        scored.push_back({w, score, i});
+    }
+    std::stable_sort(scored.begin(), scored.end(), [](const Scored &a, const Scored &b) {
+        return a.score != b.score ? a.score > b.score : a.order < b.order;
+    });
+    std::vector<std::string> out;
+    for (const auto &s : scored) {
+        if (out.size() >= limit)
+            break;
+        out.push_back(s.word);
+    }
+    return out;
+}
 
 // "LAYOUT\t<letter> <cx> <cy>\t..." with centers normalized to the letter area (0..1)
 static std::optional<sd::KeyboardLayout> parse_layout(const std::vector<std::string> &fields, std::string &error) {
@@ -249,6 +385,7 @@ int main(int argc, char **argv) {
 
     Contractions contractions;
     contractions.load(dir + "/en.combined");
+    BoosterHistory history;
 
     sd::SwipeEngine engine;
     sd::SwipeEngine::Config cfg;
@@ -294,6 +431,18 @@ int main(int argc, char **argv) {
                     std::printf("OK\n");
                 else
                     std::printf("ERROR\tlayout rejected\n");
+            }
+        } else if (cmd == "RANK") {
+            // RANK \t <word> \t <candidate> \t <candidate> ...
+            if (fields.size() < 2 || fields[1].empty()) {
+                std::printf("ERROR\tusage: RANK<TAB>word<TAB>candidates...\n");
+            } else {
+                std::vector<std::string> candidates(fields.begin() + 2, fields.end());
+                candidates.erase(std::remove(candidates.begin(), candidates.end(), std::string()), candidates.end());
+                std::string out = "WORDS";
+                for (const auto &w : rank(fields[1], candidates, contractions, history, 5))
+                    out += "\t" + w;
+                std::printf("%s\n", out.c_str());
             }
         } else if (cmd == "SWIPE") {
             // SWIPE \t <previous words, space separated> \t <x,y,t> <x,y,t> ...
