@@ -1,0 +1,40 @@
+# Maintainer: TimeLincoln <2614260+TimeLincoln@users.noreply.github.com>
+# Builds the swipe typing helper for the Touch Keyboard Plus GNOME Shell extension from source.
+# The first build compiles ExecuTorch: about 10 minutes and 3 GB in the build directory.
+pkgname=touch-keyboard-plus-swipe
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Swipe typing helper for the Touch Keyboard Plus GNOME Shell extension (powered by FUTO Swipe)'
+arch=('x86_64')
+url='https://github.com/TimeLincoln/touch-keyboard-plus-swipe'
+license=('GPL-3.0-or-later' 'LicenseRef-FUTO-Model-Weights-1.0' 'Apache-2.0' 'BSD-3-Clause')
+depends=('glibc')
+makedepends=('git' 'curl' 'python')
+optdepends=('gnome-shell-extension-touch-keyboard-plus: the on-screen keyboard that uses it')
+options=('!lto' '!debug')
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname"
+    # ExecuTorch has many nested submodules; they are fetched here rather than listed in source=()
+    git submodule update --init --recursive
+    scripts/fetch-models.sh
+}
+
+build() {
+    cd "$pkgname"
+    make JOBS="$(nproc)"
+}
+
+check() {
+    cd "$pkgname"
+    python3 scripts/selftest.py build/touch-keyboard-plus-swipe
+}
+
+package() {
+    cd "$pkgname"
+    install -Dm755 build/touch-keyboard-plus-swipe "$pkgdir/usr/bin/touch-keyboard-plus-swipe"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 models/LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/FUTO-Model-Weights-License.md"
+}

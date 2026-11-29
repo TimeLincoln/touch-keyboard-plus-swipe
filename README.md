@@ -25,18 +25,35 @@ opens. To remove it, delete the file (and `~/.cache/touch-keyboard-plus-swipe`, 
 The extension also looks for `touch-keyboard-plus-swipe` in `/usr/local/bin` and `/usr/bin`, for distribution
 packages.
 
-## Build
+## Build from source
 
-Needs CMake 3.29+, a C++17 compiler, Python 3 with venv, and about 2 GB of disk space. The first build compiles
-ExecuTorch (PyTorch's on-device runtime) and takes about 10 minutes.
+Instead of downloading the release file, you can build it yourself. One script checks the tools, fetches the
+sources, builds, tests and installs it for your user (no root):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/TimeLincoln/touch-keyboard-plus-swipe/main/scripts/build-from-source.sh
+sh build-from-source.sh
+```
+
+or, from a checkout, `scripts/build-from-source.sh`. It needs git, curl, a C++ compiler, make and Python 3 (with
+venv); if one is missing it says how to install it on Arch/Manjaro, Debian/Ubuntu, Fedora and openSUSE. The first
+build compiles ExecuTorch (PyTorch's on-device runtime): about 10 minutes and 3 GB of disk space. Options:
+`--src DIR` (where to clone, default `~/.local/src/touch-keyboard-plus-swipe`), `--dest DIR`, `--jobs N`,
+`--no-install`.
+
+The same by hand:
 
 ```bash
 git clone --recursive https://github.com/TimeLincoln/touch-keyboard-plus-swipe
 cd touch-keyboard-plus-swipe
-make            # downloads the models, builds build/touch-keyboard-plus-swipe
+make            # downloads the models (checksums verified) and builds build/touch-keyboard-plus-swipe
+make check      # decodes a few synthetic swipes
 make install    # copies it to ~/.local/share/touch-keyboard-plus/
-python3 scripts/selftest.py build/touch-keyboard-plus-swipe
+make uninstall  # removes it and its unpacked models
 ```
+
+**Arch and Manjaro:** `packaging/arch/PKGBUILD` builds a package that installs it as
+`/usr/bin/touch-keyboard-plus-swipe` (`cd packaging/arch && makepkg -si`).
 
 ## What is inside
 
