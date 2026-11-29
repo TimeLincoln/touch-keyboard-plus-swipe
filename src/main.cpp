@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <unordered_map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -100,6 +101,84 @@ static std::string unpack_models() {
     return dir;
 }
 
+/**
+ * Words with apostrophes (don't, I'm, you're): the layout has no apostrophe key, so the decoder returns them without
+ * it (dont, im, youre). This maps them back to the word list's spelling. Where the form without an apostrophe is a
+ * word too (ill / I'll, its / it's, were / we're), both are kept, the more frequent first.
+ */
+class Contractions {
+public:
+    bool load(const std::string &path) {
+        std::ifstream f(path);
+        if (!f)
+            return false;
+        std::unordered_map<std::string, std::pair<std::string, int>> with;  // key -> (word, frequency)
+        std::string line;
+        while (std::getline(f, line)) {
+            const size_t w = line.find(" word=");
+            if (w == std::string::npos)
+                continue;
+            const size_t comma = line.find(',', w);
+            const size_t fpos = line.find(",f=", w);
+            if (comma == std::string::npos || fpos == std::string::npos)
+                continue;
+            const std::string word = line.substr(w + 6, comma - w - 6);
+            const int freq = std::atoi(line.c_str() + fpos + 3);
+            if (word.find('\'') == std::string::npos) {
+                plain_[lower(word)] = std::max(plain_[lower(word)], freq);
+                continue;
+            }
+            std::string key;
+            for (char c : word)
+                if (c != '\'')
+                    key += c;
+            key = lower(key);
+            auto it = with.find(key);
+            if (it == with.end() || it->second.second < freq)
+                with[key] = {word, freq};
+        }
+        contractions_ = std::move(with);
+        return true;
+    }
+
+    std::vector<std::string> apply(const std::vector<std::string> &words, size_t limit) const {
+        std::vector<std::string> out;
+        auto add = [&out](const std::string &w) {
+            if (std::find(out.begin(), out.end(), w) == out.end())
+                out.push_back(w);
+        };
+        for (const std::string &w : words) {
+            auto it = contractions_.find(lower(w));
+            if (w.find('\'') != std::string::npos || it == contractions_.end()) {
+                add(w);
+                continue;
+            }
+            auto plain = plain_.find(lower(w));
+            if (plain == plain_.end()) {
+                add(it->second.first);
+            } else if (it->second.second > plain->second) {
+                add(it->second.first);
+                add(w);
+            } else {
+                add(w);
+                add(it->second.first);
+            }
+        }
+        if (out.size() > limit)
+            out.resize(limit);
+        return out;
+    }
+
+private:
+    static std::string lower(std::string s) {
+        for (char &c : s)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+    std::unordered_map<std::string, std::pair<std::string, int>> contractions_;
+    std::unordered_map<std::string, int> plain_;
+};
+
 // "LAYOUT\t<letter> <cx> <cy>\t..." with centers normalized to the letter area (0..1)
 static std::optional<sd::KeyboardLayout> parse_layout(const std::vector<std::string> &fields, std::string &error) {
     struct Key { std::string letter; int cp; float cx, cy; };
@@ -167,6 +246,9 @@ int main(int argc, char **argv) {
         std::printf("ERROR\tcannot load the word list\n");
         return 1;
     }
+
+    Contractions contractions;
+    contractions.load(dir + "/en.combined");
 
     sd::SwipeEngine engine;
     sd::SwipeEngine::Config cfg;
@@ -239,9 +321,12 @@ int main(int argc, char **argv) {
                     std::printf("ERROR\tbad points\n");
                 } else {
                     auto words = engine.recognize(xs.data(), ys.data(), ts.data(), xs.size(), context);
-                    std::string out = "WORDS";
+                    std::vector<std::string> found;
                     for (const auto &w : words)
-                        out += "\t" + w.word;
+                        found.push_back(w.word);
+                    std::string out = "WORDS";
+                    for (const auto &w : contractions.apply(found, found.size() + 1))
+                        out += "\t" + w;
                     std::printf("%s\n", out.c_str());
                 }
             }
