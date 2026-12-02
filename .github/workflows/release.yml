@@ -1,15 +1,24 @@
 # Builds the portable helper on an older glibc (Ubuntu 22.04, glibc 2.35) so that it runs on most distributions,
-# and attaches it to the release when a tag v* is pushed.
+# for x86_64 and aarch64 (each natively, on GitHub's runner for that architecture), and attaches both to the
+# release when a tag v* is pushed.
 name: build
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: write  # attach the file to the release
+  contents: write  # attach the files to the release
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,19 +28,20 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: third_party/swipe-library/third_party/executorch/cmake-out-host
-          key: executorch-${{ hashFiles('.gitmodules') }}-${{ github.sha }}
-          restore-keys: executorch-${{ hashFiles('.gitmodules') }}-
+          key: executorch-${{ matrix.arch }}-${{ hashFiles('.gitmodules') }}-${{ github.sha }}
+          restore-keys: executorch-${{ matrix.arch }}-${{ hashFiles('.gitmodules') }}-
       - run: make
       - run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
           build/touch-keyboard-plus-swipe --version
           python3 scripts/selftest.py build/touch-keyboard-plus-swipe
-          cp build/touch-keyboard-plus-swipe touch-keyboard-plus-swipe-x86_64
-          sha256sum touch-keyboard-plus-swipe-x86_64 > touch-keyboard-plus-swipe-x86_64.sha256
+          cp build/touch-keyboard-plus-swipe touch-keyboard-plus-swipe-${{ matrix.arch }}
+          sha256sum touch-keyboard-plus-swipe-${{ matrix.arch }} > touch-keyboard-plus-swipe-${{ matrix.arch }}.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: touch-keyboard-plus-swipe-x86_64
-          path: touch-keyboard-plus-swipe-x86_64*
+          name: touch-keyboard-plus-swipe-${{ matrix.arch }}
+          path: touch-keyboard-plus-swipe-${{ matrix.arch }}*
       - if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: touch-keyboard-plus-swipe-x86_64*
+          files: touch-keyboard-plus-swipe-${{ matrix.arch }}*

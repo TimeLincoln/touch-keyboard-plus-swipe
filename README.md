@@ -12,11 +12,12 @@ the swipe decoder (FUTO's [swipe library](https://gitlab.futo.org/keyboard/swipe
 
 ## Install
 
-Download `touch-keyboard-plus-swipe-x86_64` from the [releases](../../releases) and put it where the extension
-looks for it:
+Download the file for your processor from the [releases](../../releases): `touch-keyboard-plus-swipe-x86_64`
+for most PCs, or `touch-keyboard-plus-swipe-aarch64` for 64-bit ARM devices (`uname -m` prints which one you have).
+Put it where the extension looks for it:
 
 ```bash
-install -Dm755 touch-keyboard-plus-swipe-x86_64 ~/.local/share/touch-keyboard-plus/touch-keyboard-plus-swipe
+install -Dm755 touch-keyboard-plus-swipe-$(uname -m) ~/.local/share/touch-keyboard-plus/touch-keyboard-plus-swipe
 ```
 
 That is all: one file, no dependencies beyond the C library. The extension finds it the next time the keyboard
